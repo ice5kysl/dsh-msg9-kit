@@ -111,6 +111,11 @@ export interface OpenPodResultLike {
   note?: string
 }
 
+export interface TrustedAuthorities {
+  bindHost?: string
+  trustedHosts?: string[]
+}
+
 /** Everything the bridge reads from the host (injectable). */
 export interface BridgeDeps {
   api: BridgeApi
@@ -159,6 +164,8 @@ export interface BridgeDeps {
   }
   /** Optional hook notified when POST /dsh-msg9/notify toggles pause state. */
   onNotifyChange?(paused: boolean): void | Promise<void>
+  /** Non-loopback authorities served by this dsh web deployment (bind host + --trusted-host). */
+  trustedAuthorities?(): TrustedAuthorities
 }
 
 /**
@@ -438,6 +445,24 @@ export async function computeUnread(
   return tracked
 }
 
+function deploymentAuthorities(ctx: Context): TrustedAuthorities {
+  try {
+    const get = (ctx as unknown as { get?: (name: string) => unknown }).get
+    if (typeof get !== 'function') return {}
+    const server = get.call(ctx, 'webServer') as { host?: unknown } | undefined
+    const startup = get.call(ctx, 'webStartup') as { trustedHosts?: unknown } | undefined
+    const trustedHosts = Array.isArray(startup?.trustedHosts)
+      ? startup.trustedHosts.filter((entry): entry is string => typeof entry === 'string' && entry !== '')
+      : []
+    return {
+      ...(typeof server?.host === 'string' && server.host !== '' ? { bindHost: server.host } : {}),
+      ...(trustedHosts.length > 0 ? { trustedHosts } : {}),
+    }
+  } catch {
+    return {}
+  }
+}
+
 /** The real dependencies, bound to a host context. */
 export function defaultBridgeDeps(ctx: Context, override: Partial<BridgeApi> = {}): BridgeDeps {
   return {
@@ -477,6 +502,10 @@ export function defaultBridgeDeps(ctx: Context, override: Partial<BridgeApi> = {
     }),
     listWorkspaces: () => listWorkspaces(ctx),
     matchWorkspaceByPath: (cwd) => matchWorkspaceByPath(ctx, cwd),
+    // Non-loopback authorities the dsh web deployment serves (bind literal +
+    // --trusted-host). Read lazily: the services are not mounted yet when
+    // apply() calls this, and a bare context (tests/headless) has none.
+    trustedAuthorities: () => deploymentAuthorities(ctx),
     log: (message) => {
       try {
         ctx.logger('msg9-kit:http').info(message)
@@ -575,20 +604,52 @@ function isLoopbackAddress(address: string): boolean {
  * REMOTE client forging Host when dsh web binds a non-loopback address, and
  * (b) cross-origin browser pages. Those are the bridge's real boundaries.
  */
-export function isTrustedRequest(req: IncomingMessage): boolean {
-  const host = hostnameOf(req.headers.host)
+function bindHostnameOf(bindHost: string | undefined): string | null {
+  if (!bindHost) return null
+  const zone = bindHost.indexOf('%')
+  const address = (zone === -1 ? bindHost : bindHost.slice(0, zone)).toLowerCase()
+  return address || null
+}
+
+function isBindAddressAuthority(host: string, bindHost: string | undefined): boolean {
+  const bind = bindHostnameOf(bindHost)
+  return bind !== null && bind === host
+}
+
+function isDeclaredAuthority(hostHeader: string, trustedHosts: string[]): boolean {
+  const host = hostnameOf(hostHeader)
   if (!host) return false
+  const port = portOf(hostHeader)
+  return trustedHosts.some((entry) => {
+    if (hostnameOf(entry) !== host) return false
+    const entryPort = portOf(entry)
+    return entryPort === undefined || entryPort === port
+  })
+}
+
+export function isTrustedRequest(req: IncomingMessage, authorities: TrustedAuthorities = {}): boolean {
+  const hostHeader = req.headers.host ?? ''
+  const host = hostnameOf(hostHeader)
+  if (!host) return false
+  if (isLoopbackHostname(host)) {
+    const remote = req.socket?.remoteAddress
+    if (remote && !isLoopbackAddress(remote)) return false
+  } else if (
+    !isBindAddressAuthority(host, authorities.bindHost)
+    && !isDeclaredAuthority(hostHeader, authorities.trustedHosts ?? [])
+  ) {
+    return false
+  }
+  if (req.headers['sec-fetch-site'] === 'cross-site') return false
   const origin = req.headers.origin
   if (origin) {
     // 方案（scheme）是 origin 的一部分：`Origin: https://…` 与这个 plain-http 服务**不同源**。
     // 只比 host+port 会让"我们从没服务过的 scheme"驱动桥（T-58；对齐 dsh-taskboard-kit `http.ts:274`）。
     // `encrypted` 在 TLSSocket 上、不在 Socket 上 —— 结构化地读，普通 Socket 类型也成立。
     const scheme = (req.socket as { encrypted?: boolean } | undefined)?.encrypted === true ? 'https:' : 'http:'
-    return isSameOrigin(origin, req.headers.host ?? '', scheme)
+    return isSameOrigin(origin, hostHeader, scheme)
   }
-  const remote = req.socket?.remoteAddress
-  if (remote && !isLoopbackAddress(remote)) return false
-  return isLoopbackHostname(host)
+  return true
 }
 
 /** host[:port] / [v6][:port] → the port, or undefined when absent. */
@@ -1751,7 +1812,7 @@ export function createMsg9Bridge(deps: BridgeDeps): Msg9Bridge {
   return {
     async handle(req, res) {
       try {
-        if (!isTrustedRequest(req)) {
+        if (!isTrustedRequest(req, deps.trustedAuthorities?.())) {
           return fail(res, 403, 'forbidden', 'untrusted host or origin')
         }
         const url = new URL(req.url ?? '/', 'http://localhost')
