@@ -382,5 +382,12 @@ await check('全量读路径：迁移前后 bridge 读到的 key 一致；overvi
   }
 })
 
+await check('signing seed: 兼容 msg9 CLI 写的裸 base64 格式', async () => {
+  await resetAll()
+  await mkdir(join(msg9Home(), 'projects', 'dsh'), { recursive: true })
+  await writeFile(signingYamlPath('cli-interop'), 'c2VlZF9mcm9tX2NsaQ==\n', { mode: 0o600 })
+  assert.equal(await readSigningSeed('cli-interop'), 'c2VlZF9mcm9tX2NsaQ==')
+})
+
 console.log(failed > 0 ? `\n${failed} check(s) failed` : '\nall checks passed')
 process.exitCode = failed > 0 ? 1 : 0

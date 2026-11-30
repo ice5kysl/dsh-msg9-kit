@@ -214,7 +214,12 @@ export async function readSigningSeed(projectKey: string): Promise<string | unde
   } catch {
     return undefined
   }
-  return parseYaml(raw).signing_seed || undefined
+  const fromYaml = parseYaml(raw).signing_seed
+  if (fromYaml) return fromYaml
+  // Interop with msg9 CLI, which writes a bare single-line base64 seed.
+  const bare = raw.trim()
+  if (bare && !bare.includes('\n') && !bare.includes(':')) return bare
+  return undefined
 }
 
 /**

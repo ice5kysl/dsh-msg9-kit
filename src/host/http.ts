@@ -157,6 +157,8 @@ export interface BridgeDeps {
     /** Deliver one coalesced batch; throws BridgeError(409) when no live session. */
     handle(body: DaemonDelivery): Promise<unknown>
   }
+  /** Optional hook notified when POST /dsh-msg9/notify toggles pause state. */
+  onNotifyChange?(paused: boolean): void | Promise<void>
 }
 
 /**
@@ -678,7 +680,7 @@ function intParam(value: string | null, fallback: number, min: number, max: numb
 /** Build the `/dsh-msg9` handler. */
 export function createMsg9Bridge(deps: BridgeDeps): Msg9Bridge {
   /** Every registered workspace plus everything the state file knows. */
-  async function workspaceViews(currentKey: string | undefined, apiUrl: string, owner: OwnerState | undefined): Promise<WorkspaceView[]> {
+  async function workspaceViews(currentKey: string | undefined, apiUrl: string, owner: OwnerState | undefined): Promise<{ workspaces: WorkspaceView[]; probedPodCount: number | null | undefined }> {
     const state = await deps.loadState()
     // Tenant mode needs an owner key AND a tenant domain; under the ORG model
     // (v1.22) the domain is `address_domain` while the pod reports `slug: ""`,
@@ -713,11 +715,12 @@ export function createMsg9Bridge(deps: BridgeDeps): Msg9Bridge {
     const podStats = new Map<string, { agents: number | null; max: number | null }>()
     // 探测是否成功 —— 只有成功时才敢说"某个 pod 不存在"（失败 = 未知，不是不存在）
     let podProbeOk = false
+    let probedPodCount: number | null | undefined = undefined
     if (orgReady) {
       const pods = await deps.api
         .orgListPods(orgMeta?.api_url || defaultApiUrl(), orgKey!.key)
-        .then((rows) => { podProbeOk = true; return rows })
-        .catch(() => [])
+        .then((rows) => { podProbeOk = true; probedPodCount = rows.length; return rows })
+        .catch(() => { probedPodCount = null; return [] })
       for (const pod of pods) {
         podStats.set(pod.pod_label, {
           agents: typeof pod.agents === 'number' ? pod.agents : null,
@@ -918,7 +921,7 @@ export function createMsg9Bridge(deps: BridgeDeps): Msg9Bridge {
     // 保持**原始顺序**（registry 的 workspace 顺序，其次才是只存在于 state 的条目）。
     // 主人 2026-09-30：分组之后组内要按"工作区里原本的顺序"，所以这里不再
     // 按 current / provisioned / title 重排 —— 排序交给客户端的分组去表达。
-    return [...rows.values()]
+    return { workspaces: [...rows.values()], probedPodCount }
   }
 
   /** The inbox behind a state key, provisioning it when the workspace is known. */
@@ -940,7 +943,7 @@ export function createMsg9Bridge(deps: BridgeDeps): Msg9Bridge {
     const cwd = str(url.searchParams.get('cwd'))
     const current = deps.matchWorkspaceByPath(cwd)
     const { owner, apiUrl } = await ownerContext()
-    const workspaces = await workspaceViews(current?.key, apiUrl, owner)
+    const { workspaces, probedPodCount } = await workspaceViews(current?.key, apiUrl, owner)
     // A session outside the registry still belongs in the table, unprovisioned:
     // the panel offers "open inbox" for exactly this row.
     if (current && !workspaces.some((row) => row.key === current.key)) {
@@ -969,7 +972,7 @@ export function createMsg9Bridge(deps: BridgeDeps): Msg9Bridge {
         mail_domain: owner.mail_domain ?? null,
         address_domain: owner.address_domain ?? null,
       } : null,
-      org: await orgView(),
+      org: await orgView(probedPodCount),
       api_url: owner?.api_url || apiUrl,
       state_file: deps.stateFilePath(),
       // 在 workspaceViews 之后取：解析过程可能刚完成惰性迁移。
@@ -986,19 +989,21 @@ export function createMsg9Bridge(deps: BridgeDeps): Msg9Bridge {
    * pod_count 用**只读探测**拿（列 pod）；探测失败**不让 overview 失败** ——
    * 面板仍要能显示"已绑定 ORG"，只是数量未知（否则一次网络抖动会让整个设置页报错）。
    */
-  async function orgView(): Promise<OverviewView['org']> {
+  async function orgView(probedPodCount?: number | null): Promise<OverviewView['org']> {
     const state = await deps.loadState()
     const meta = state.org
     if (!meta?.label) return null
     const resolved = await readOrgKey(meta.label).catch(() => undefined)
-    let podCount: number | null = null
+    let podCount: number | null = probedPodCount !== undefined ? probedPodCount : null
     let maxPods = meta.max_pods ?? null
     if (resolved?.key) {
       const orgApiUrl = meta.api_url || defaultApiUrl()
-      podCount = await deps.api
-        .orgListPods(orgApiUrl, resolved.key)
-        .then((pods) => pods.length)
-        .catch(() => null)
+      if (probedPodCount === undefined) {
+        podCount = await deps.api
+          .orgListPods(orgApiUrl, resolved.key)
+          .then((pods) => pods.length)
+          .catch(() => null)
+      }
       // 老绑定（本次改动之前绑的）没存 max_pods ⇒ 回填一次。
       // 与 ownerContext 的惰性探测同一套路：只在缺失时问一次，问到了写回去。
       if (maxPods === null) {
@@ -1110,6 +1115,7 @@ export function createMsg9Bridge(deps: BridgeDeps): Msg9Bridge {
       const body = await readJsonBody(req)
       const paused = body.paused === true
       await setNotifyPaused(paused)
+      await deps.onNotifyChange?.(paused)
       deps.events?.emit(paused ? 'notify-paused' : 'notify-resumed')
       return ok(res, { paused })
     }

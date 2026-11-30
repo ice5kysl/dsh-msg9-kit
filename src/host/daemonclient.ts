@@ -88,6 +88,8 @@ export interface DaemonClient {
    * REST 直查，绝不因为本地快照缺失而让徽章停摆。
    */
   readUnread(): Promise<DaemonUnreadRow[]>
+  /** Sync notification mute state to the watcher daemon (`POST /notify`). */
+  setNotifyPaused(paused: boolean): Promise<boolean>
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -352,5 +354,14 @@ export function createDaemonClient(deps: DaemonClientDeps): DaemonClient {
       // three missed heartbeats once the web port stops answering.
     },
     readUnread,
+    async setNotifyPaused(paused: boolean): Promise<boolean> {
+      if (!daemon) return false
+      try {
+        const { status } = await post('/notify', { paused })
+        return status === 200
+      } catch {
+        return false
+      }
+    },
   }
 }

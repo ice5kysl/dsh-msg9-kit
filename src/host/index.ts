@@ -285,7 +285,17 @@ export function apply(ctx: Context, config?: unknown): void {
   )
   if (singleHost.warning) log.warn(singleHost.warning)
 
-  registerMsg9Tools(ctx, { singleHostConsumer: singleHost.enabled, singleHostConsumerSource: singleHost.source })
+  // Sync mute state (notify_paused) into the watcher daemon when connected.
+  const daemonNotify: { set?: (paused: boolean) => Promise<void> } = {}
+  const onNotifyChange = async (paused: boolean): Promise<void> => {
+    await daemonNotify.set?.(paused)
+  }
+
+  registerMsg9Tools(ctx, {
+    singleHostConsumer: singleHost.enabled,
+    singleHostConsumerSource: singleHost.source,
+    onNotifyChange,
+  })
   log.info('msg9 tools registered (setup, inbox, outbox, send, read, done, message, notify, resolve, contacts, peers, rotate, status)')
 
   registerMsg9Commands(ctx.commands)
@@ -308,6 +318,7 @@ export function apply(ctx: Context, config?: unknown): void {
   const events = createBridgeEventBus()
   const bridgeDeps = defaultBridgeDeps(ctx)
   bridgeDeps.events = events
+  bridgeDeps.onNotifyChange = onNotifyChange
 
   // The watcher daemon's delivery seam: the token and the handler are filled
   // in by startWatcher once (and if) the agents service arrives — before that
@@ -430,6 +441,7 @@ export function apply(ctx: Context, config?: unknown): void {
       () => webServerRef?.port ?? 0,
       daemonDelivery,
       daemonUnread,
+      daemonNotify,
       plan,
       singleHost.enabled,
     )
@@ -474,9 +486,11 @@ function startLedgerIngest(
     const reconcile = async (): Promise<void> => {
       const state = await deps.loadState()
       const addresses: string[] = []
+      const activeKeys = new Set<string>()
       for (const [key, row] of Object.entries(state.workspaces)) {
         const inbox = row as LiveInbox
         if (!inbox.api_key || !inbox.api_url || !inbox.address) continue
+        activeKeys.add(key)
         addresses.push(inbox.address)
         const existing = loops.get(key)
         if (existing && existing.address === inbox.address) continue
@@ -496,6 +510,14 @@ function startLedgerIngest(
         })
         loops.set(key, { address: inbox.address, loop })
         log(`msg9 ingest(ledger): ${key} consumes ${ledgerPath(inbox.address)} with our own cursor ${consumerCursorPath(inbox.address)}`)
+      }
+      // Stop loops for workspaces removed from state or missing credentials.
+      for (const [key, existing] of [...loops.entries()]) {
+        if (!activeKeys.has(key)) {
+          existing.loop.stop()
+          loops.delete(key)
+          log(`msg9 ingest(ledger): stopped removed workspace loop ${key} (${existing.address})`)
+        }
       }
       // daemon 覆盖：地址集合变了才检查一次（别每 60s 刷一遍同样的告警）。
       const signature = [...addresses].sort().join('\n')
@@ -539,6 +561,7 @@ function startWatcher(
   getPort: () => number,
   daemonDelivery: { token?: string; handle?: (body: DaemonDelivery) => Promise<unknown> },
   daemonUnread: { read?: () => Promise<Record<string, { unread?: number; total?: number; at?: number }>> },
+  daemonNotify: { set?: (paused: boolean) => Promise<void> },
   plan: IngestPlan,
   /** T-73：跨进程互斥开关（默认关 ⇒ 只登记在场，行为与改前逐字一致）。 */
   singleHostConsumer = false,
@@ -598,6 +621,11 @@ function startWatcher(
   // project_key → workspace inbox, then watch.ts's last mile into the live
   // session. A 404/409 answer tells the daemon to park the batch.
   daemonDelivery.handle = async (body) => {
+    if (await getNotifyPaused()) {
+      deps.onEvent?.('mail')
+      log(`watch: notify paused — skipped daemon delivery of ${body.messages.length} mail(s) for ${body.project_key}`)
+      return { delivered: 0, paused: true, mode: body.mode }
+    }
     let key: string | undefined
     let inbox: LiveInbox | undefined
     const state = await deps.loadState()
@@ -669,7 +697,7 @@ function startWatcher(
       // watcher back to interval polling.
       const reconcile = async (): Promise<void> => {
         if (streamUnsupported || master.signal.aborted) return
-        const state = await loadState()
+        const state = await deps.loadState()
         for (const [key, inbox] of Object.entries(state.workspaces)) {
           if (!inbox.api_key || loopControllers.has(key)) continue
           const controller = new AbortController()
@@ -742,6 +770,12 @@ function startWatcher(
           // T-23：把 daemon 手上的未读读数接到徽章上。project_key → workspace key
           // 的映射与注册时同源（state 的 project_key，缺省按 title/path 派生）。
           const client = daemonClient!
+          daemonNotify.set = async (paused: boolean) => {
+            await client.setNotifyPaused(paused)
+          }
+          if (await getNotifyPaused()) {
+            await client.setNotifyPaused(true)
+          }
           daemonUnread.read = async () => {
             const rows = await client.readUnread()
             if (rows.length === 0) return {}
@@ -769,6 +803,7 @@ function startWatcher(
           daemonClient = undefined
           daemonDelivery.token = undefined
           daemonUnread.read = undefined
+          daemonNotify.set = undefined
           startInProcessWatcher()
         }
       })()
@@ -780,6 +815,7 @@ function startWatcher(
         if (pollTimer) clearInterval(pollTimer)
         if (reconcileTimer) clearInterval(reconcileTimer)
         daemonUnread.read = undefined
+        daemonNotify.set = undefined
         if (daemonClient) {
           daemonDelivery.token = undefined
           void daemonClient.stop()

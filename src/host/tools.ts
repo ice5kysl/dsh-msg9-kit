@@ -98,6 +98,7 @@ try {
 export interface RegisterMsg9ToolsOptions {
   singleHostConsumer?: boolean
   singleHostConsumerSource?: SingleHostConsumerResolution['source']
+  onNotifyChange?(paused: boolean): void | Promise<void>
 }
 
 const TEXT_OUTPUT = {
@@ -477,10 +478,12 @@ export function registerMsg9Tools(ctx: Context, options: RegisterMsg9ToolsOption
       }
       if (args.action === 'off') {
         await setNotifyPaused(true)
+        await options.onNotifyChange?.(true)
         return L('已静音：新邮件不再打断会话（watcher 照常跟踪，解除后不重播）。', 'Paused: mail no longer interrupts sessions (tracked silently, no replay on resume).')
       }
       if (args.action === 'on') {
         await setNotifyPaused(false)
+        await options.onNotifyChange?.(false)
         return L('已恢复新邮件提醒。', 'New-mail wake-ups resumed.')
       }
       return L('未知动作 {action}：用 on | off | status。', 'Unknown action {action}: use on | off | status.', { action: String(args.action) })

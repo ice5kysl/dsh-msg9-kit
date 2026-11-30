@@ -513,6 +513,12 @@ class InboxRunner {
     const unread = typeof unreadCount === 'number' && Number.isFinite(unreadCount) ? unreadCount : undefined
     if (unread === undefined) return
     const total = typeof mailboxTotal === 'number' && Number.isFinite(mailboxTotal) ? mailboxTotal : undefined
+    const existing = this.engine.deps.store.get().inboxes[this.projectKey]
+    if (existing && existing.unread_count === unread && (total === undefined || existing.mailbox_total === total)) {
+      // Values unchanged: keep freshness timestamp updated in memory without rewriting state.json on every ping.
+      existing.unread_at = Date.now()
+      return
+    }
     await this.engine.deps.store.mutate((state) => {
       const inbox = this.ensureInbox(state)
       inbox.unread_count = unread

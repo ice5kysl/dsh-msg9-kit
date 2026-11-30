@@ -670,5 +670,30 @@ await check('T-67 已知边界：两个 runtime（＝两个 host 进程）各自
   assert.deepEqual(delivered, [1, 1], '两个进程各响一次 —— 这就是现场看到的重复门铃')
 })
 
+await check('WakeBudget: inboxBudget 满时不消耗 agentBudget 额度', async () => {
+  const state = { workspaces: { 'ws-a': { ...INBOX, watch_cursor: 'W1' } } }
+  const { deps, delivered } = makeDeps({ state, pages: [] })
+  const m1 = mail('m-budget-1')
+  deps.listInbox = async (_url, _key, query = {}) => (query.folder === 'unprocessed' ? { messages: [m1] } : { messages: [] })
+  const rt = createWatchRuntime()
+  // 预先耗尽 inboxBudget（默认 3 次）
+  const ib = new WakeBudget(3, 30 * 60_000)
+  ib.decide(deps.now())
+  ib.decide(deps.now())
+  ib.decide(deps.now())
+  rt.inboxBudgets.set(INBOX.address, ib)
+
+  const ok = await deliverBatch(deps, rt, 'ws-a', state.workspaces['ws-a'], [m1])
+  assert.equal(ok, true)
+  assert.equal(delivered.followup.length, 0, 'inboxBudget 耗尽 ⇒ 降级为 inject')
+  assert.equal(delivered.inject.length, 1)
+  // agentBudget 不应被消耗：仍应拥有完整 3 次额度
+  const ab = rt.agentBudgets.get('sess-1')
+  assert.equal(ab.decide(deps.now()), 'wake')
+  assert.equal(ab.decide(deps.now()), 'wake')
+  assert.equal(ab.decide(deps.now()), 'wake')
+  assert.equal(ab.decide(deps.now()), 'inject')
+})
+
 console.log(failed > 0 ? `\n${failed} check(s) failed` : '\nall checks passed')
 process.exitCode = failed > 0 ? 1 : 0

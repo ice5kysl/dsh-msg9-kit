@@ -128,11 +128,19 @@ export class WakeBudget {
     readonly maxWakes = 3,
     readonly windowMs = 30 * 60_000,
   ) {}
+  /** Non-mutating check: would a wake at `now` be allowed? */
+  canWake(now: number): boolean {
+    this.wakes = this.wakes.filter((at) => now - at < this.windowMs)
+    return this.wakes.length < this.maxWakes
+  }
+  /** Record a wake that was actually granted (pair with `canWake`). */
+  record(now: number): void {
+    this.wakes.push(now)
+  }
   /** 'wake' and record, or 'inject' once the window is full. */
   decide(now: number): 'wake' | 'inject' {
-    this.wakes = this.wakes.filter((at) => now - at < this.windowMs)
-    if (this.wakes.length >= this.maxWakes) return 'inject'
-    this.wakes.push(now)
+    if (!this.canWake(now)) return 'inject'
+    this.record(now)
     return 'wake'
   }
 }
@@ -640,8 +648,15 @@ export async function deliverBatch(
   const inboxBudget = rt.inboxBudgets.get(inbox.address) ?? new WakeBudget()
   rt.inboxBudgets.set(inbox.address, inboxBudget)
   // Wake only when BOTH budgets allow: one busy session cannot be pinned, and
-  // N sessions of one workspace cannot multiply the allowance.
-  const decision = agentBudget.decide(deps.now()) === 'wake' && inboxBudget.decide(deps.now()) === 'wake' ? 'wake' : 'inject'
+  // N sessions of one workspace cannot multiply the allowance. Check both
+  // before recording so a rejected inboxBudget never leaks an agentBudget slot.
+  const now = deps.now()
+  let decision: 'wake' | 'inject' = 'inject'
+  if (agentBudget.canWake(now) && inboxBudget.canWake(now)) {
+    agentBudget.record(now)
+    inboxBudget.record(now)
+    decision = 'wake'
+  }
   // 先记去重环再投递：投递是同步的，但"记"必须发生在**任何**后续观察之前，
   // 否则同一次事件里第二次进来还会看到"没叫过"。
   for (const mail of fresh) noteAnnounced(rt, mail.message_id)
