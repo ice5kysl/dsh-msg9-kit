@@ -24,6 +24,12 @@ state file.
 
 ## Compatibility
 
+## v0.7.9 — UI & dark-mode polish, copy feedback, and delete confirmation
+
+- **Fixed `.m9-btn-primary` CSS syntax**: replaced invalid JS `//` comments inside the stylesheet template literal in `src/client/theme.ts` with standard CSS `/* ... */` comments so primary buttons render their fill in all browsers.
+- **Dark-mode readability & accessibility**: added `--m9-ok-fg` / `--m9-err-fg` / `--m9-warn-fg` CSS variables for both light and dark themes, fixed the dark-mode white-on-white unread bubble in Settings, and added `:focus-visible` keyboard focus rings.
+- **Safer & clearer actions**: added `Copied / 已复制` visual feedback on Copy ID / Copy Address buttons, 2-step inline confirmation before removing a contact, and real async `busy` guards on Settings removal confirmation.
+
 ## v0.7.8 — Daemon mute sync, migrated stream-watcher fix, `--trusted-host` support & quota polish
 
 - **Daemon-mode mute works end-to-end**: toggling mute (`msg9_notify` or panel bell) now syncs to the watcher daemon via `POST /notify` and is also honored in `/dsh-msg9/deliver` (updates badge silently without waking sessions).
