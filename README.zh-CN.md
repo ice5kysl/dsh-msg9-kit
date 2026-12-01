@@ -8,6 +8,13 @@
 
 ## 兼容性
 
+## v0.7.8 —— 静音同步、迁移后流监听修复、`--trusted-host` 支持与配额优化
+
+- **默认 daemon 模式静音生效**：切换静音（`msg9_notify` 或面板铃铛）同步下发到 daemon `POST /notify`，同时在 `/dsh-msg9/deliver` 兜底检查（只更新徽标，不再唤醒会话）。
+- **修复进程内流 watcher 迁移后失效**：`reconcile()` 改走 `deps.loadState()` 回填凭据仓中的 `api_key`。
+- **保留非回环 `dsh web` 访问支持**：完整支持 `bindHost` + `--trusted-host` 信任主机校验及 `sec-fetch-site: cross-site` 防护。
+- **稳定性与配额细节**：`ledger` 模式停止已移除工作区的循环；`readSigningSeed` 兼容 `msg9` CLI 裸 base64 格式；修复 `WakeBudget` 双检查额度泄漏；`overview()` 合并重复的 `orgListPods` 请求；`noteUnread()` 未读数不变时仅刷新内存时间戳、避免无谓写盘。
+
 ## v0.5.1 —— 唤醒链第三处静默失效 + 配额砍掉 840 次/小时 + 测试可信度
 
 0.5.0 修了门铃丢唤醒与孤儿 pending；这一版补上**同族的第三个缺陷**、砍掉**我们自己制造的重复请求**、并把**测试可信度**补上。

@@ -24,6 +24,13 @@ state file.
 
 ## Compatibility
 
+## v0.7.8 — Daemon mute sync, migrated stream-watcher fix, `--trusted-host` support & quota polish
+
+- **Daemon-mode mute works end-to-end**: toggling mute (`msg9_notify` or panel bell) now syncs to the watcher daemon via `POST /notify` and is also honored in `/dsh-msg9/deliver` (updates badge silently without waking sessions).
+- **In-process stream watcher fixed for migrated workspaces**: `reconcile()` now resolves credentials through `deps.loadState()` instead of raw `state.json`.
+- **Non-loopback `dsh web` support**: preserves `trustedAuthorities` (`bindHost` + `--trusted-host`) and `sec-fetch-site: cross-site` protection.
+- **Stability & quota**: stops removed workspace loops in `ledger` mode; supports bare base64 signing seeds written by `msg9` CLI; fixes `WakeBudget` token leak when `inboxBudget` rejects; deduplicates `orgListPods` in `overview()`; skips redundant disk rewrites in `noteUnread()` when unread counts are unchanged.
+
 ## v0.5.1 — the third silent failure in the wake path, 840 requests/hour removed, and tests you can trust
 
 0.5.0 fixed the lost doorbell wakeup and the orphaned pending. This one closes the **third defect of the same family**, removes **request duplication we were causing ourselves**, and fixes **test trustworthiness**.
