@@ -757,15 +757,7 @@ function ConversationView({ state, store, seed }: { state: Msg9State; store: Msg
                     {L('标为已处理', 'Mark handled')}
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="m9-btn"
-                  onClick={() => void navigator.clipboard?.writeText(id)}
-                  title={id}
-                >
-                  <Copy size={12} />
-                  {L('复制 ID', 'Copy id')}
-                </button>
+                <CopyButton value={id} label={L('复制 ID', 'Copy id')} title={id} />
               </>}
             />
           )
@@ -1586,7 +1578,25 @@ export function LetterCard({
   )
 }
 
+function CopyButton({ value, label, title }: { value: string; label: string; title?: string }): JSX.Element {
+  const [copied, setCopied] = useState(false)
+  const copy = (): void => {
+    void navigator.clipboard?.writeText(value).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }).catch(() => {})
+  }
+  return (
+    <button type="button" className="m9-btn" onClick={copy} title={title ?? value}>
+      {copied ? <Check size={12} /> : <Copy size={12} />}
+      {copied ? L('已复制', 'Copied') : label}
+    </button>
+  )
+}
+
 function ContactCard({ contact, store }: { contact: ContactRow; store: Msg9Store }): JSX.Element {
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  useEffect(() => { setConfirmRemove(false) }, [contact.contact])
   return (
     <article style={styles.detail}>
       <header style={styles.detailHeader}>
@@ -1601,10 +1611,22 @@ function ContactCard({ contact, store }: { contact: ContactRow; store: Msg9Store
             <Send size={12} />
             {L('发消息', 'Message')}
           </button>
-          <button type="button" className="m9-btn" onClick={() => void store.removeContact(contact.contact)}>
-            <Trash2 size={12} />
-            {L('删除', 'Remove')}
-          </button>
+          {confirmRemove ? (
+            <>
+              <button type="button" className="m9-btn m9-btn-primary" onClick={() => void store.removeContact(contact.contact)}>
+                <Trash2 size={12} />
+                {L('确认删除', 'Confirm remove')}
+              </button>
+              <button type="button" className="m9-btn" onClick={() => setConfirmRemove(false)}>
+                {L('取消', 'Cancel')}
+              </button>
+            </>
+          ) : (
+            <button type="button" className="m9-btn" onClick={() => setConfirmRemove(true)}>
+              <Trash2 size={12} />
+              {L('删除', 'Remove')}
+            </button>
+          )}
         </div>
       </header>
     </article>
@@ -1844,14 +1866,7 @@ function SquareDetail({ state, store }: { state: Msg9State; store: Msg9Store }):
                 {L('加联系人', 'Add contact')}
               </button>
             )}
-            <button
-              type="button"
-              className="m9-btn"
-              onClick={() => void navigator.clipboard?.writeText(agent.address)}
-            >
-              <Copy size={12} />
-              {L('复制地址', 'Copy address')}
-            </button>
+            <CopyButton value={agent.address} label={L('复制地址', 'Copy address')} />
           </div>
         </header>
       </article>
@@ -1939,7 +1954,7 @@ const styles: Record<string, CSSProperties> = {
   setupPathTitle: { fontSize: 12, fontWeight: 600 },
   setupSteps: { margin: 0, paddingLeft: 18, fontSize: 12, color: DIM, lineHeight: 1.7 },
   setupLabel: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: DIM },
-  setupError: { fontSize: 12, color: '#dc2626', whiteSpace: 'pre-wrap' },
+  setupError: { fontSize: 12, color: 'var(--m9-err-fg, #dc2626)', whiteSpace: 'pre-wrap' },
   setupActions: { display: 'flex', gap: 8, alignItems: 'center' },
   noticeOk: {
     display: 'flex',
@@ -1950,7 +1965,7 @@ const styles: Record<string, CSSProperties> = {
     padding: '5px 6px 5px 12px',
     borderRadius: 8,
     background: 'rgba(22,163,74,0.12)',
-    color: '#166534',
+    color: 'var(--m9-ok-fg, #166534)',
     fontSize: 12,
     flexShrink: 0,
   },
@@ -1963,11 +1978,11 @@ const styles: Record<string, CSSProperties> = {
     padding: '5px 6px 5px 12px',
     borderRadius: 8,
     background: 'rgba(220,38,38,0.12)',
-    color: '#991b1b',
+    color: 'var(--m9-err-fg, #991b1b)',
     fontSize: 12,
     flexShrink: 0,
   },
-  errorBlock: { margin: 16, display: 'flex', flexDirection: 'column', gap: 10, color: '#991b1b', fontSize: 12 },
+  errorBlock: { margin: 16, display: 'flex', flexDirection: 'column', gap: 10, color: 'var(--m9-err-fg, #991b1b)', fontSize: 12 },
   empty: { margin: 'auto', padding: 24, maxWidth: 560, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' },
   emptyText: { color: DIM, fontSize: 12, lineHeight: 1.6, margin: 0 },
   list: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 1 },
@@ -1983,10 +1998,10 @@ const styles: Record<string, CSSProperties> = {
   rowPeer: { flex: 1, fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: DIM },
   rowPeerUnread: { flex: 1, fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   rowTime: { color: DIM, fontSize: 10, flexShrink: 0 },
-  rowProcessed: { color: '#166534', flexShrink: 0 },
-  processedTag: { display: 'inline-flex', alignItems: 'center', gap: 4, color: '#166534', fontSize: 11 },
-  sigOk: { fontSize: 10, color: '#166534', border: '1px solid rgba(22,163,74,0.35)', borderRadius: 999, padding: '0 7px' },
-  sigBad: { fontSize: 10, color: '#b45309', border: '1px solid rgba(180,83,9,0.4)', borderRadius: 999, padding: '0 7px' },
+  rowProcessed: { color: 'var(--m9-ok-fg, #166534)', flexShrink: 0 },
+  processedTag: { display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--m9-ok-fg, #166534)', fontSize: 11 },
+  sigOk: { fontSize: 10, color: 'var(--m9-ok-fg, #166534)', border: '1px solid rgba(22,163,74,0.35)', borderRadius: 999, padding: '0 7px' },
+  sigBad: { fontSize: 10, color: 'var(--m9-warn-fg, #b45309)', border: '1px solid rgba(180,83,9,0.4)', borderRadius: 999, padding: '0 7px' },
   sigNone: { fontSize: 10, color: DIM, border: `1px solid ${BORDER}`, borderRadius: 999, padding: '0 7px', opacity: 0.7 },
   groupTag: {
     flexShrink: 0,

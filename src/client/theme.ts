@@ -27,19 +27,14 @@ export const MINE_BG = 'var(--dsw-specific-mail-sent-bg, rgba(45,102,247,0.055))
 
 /** Interactive-state rules for the m9-* classes used across the surfaces. */
 export const M9_CSS = `
+:root { --m9-ok-fg: #166534; --m9-err-fg: #b91c1c; --m9-warn-fg: #b45309; }
+body[data-ds-dark-theme], .dark { --m9-ok-fg: #4ade80; --m9-err-fg: #f87171; --m9-warn-fg: #fbbf24; }
 .m9-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid ${BORDER_STRONG}; border-radius: 8px; background: transparent; color: inherit; padding: 5px 10px; font-size: 12px; font-family: inherit; line-height: 1.4; cursor: pointer; }
 .m9-btn:hover { background: ${HOVER_BG}; }
+.m9-btn:focus-visible, .m9-iconbtn:focus-visible, .m9-nav-item:focus-visible, .m9-chip:focus-visible, .m9-row:focus-visible { outline: 2px solid #2d66f7; outline-offset: 1px; }
 .m9-btn:disabled { opacity: 0.55; cursor: default; }
 .m9-btn:disabled:hover { background: transparent; }
-// ⚠️ 主按钮的**背景**不能用 ${ACCENT}（= var(--dsw-alias-brand-primary)）。
-// 那个 token 在外壳主题里是**会翻转成近白**的：
-//     body                     → var(--dsw-static-neutral-bluish-1000) = #0f1115（近黑）
-//     body[data-ds-dark-theme] → var(--dsw-static-neutral-bluish-50)   = #f9fafb（★近白）
-// ⇒ 深色模式下 background 变 #f9fafb，而下面字色写死 #fff：**白字白底，对比度 1.06:1**，
-//    按钮看上去是"空白"的（边框还恰好是 transparent，连轮廓都没有）。
-// 主按钮是要人点的，可见性不能交给一个会翻转的 token ⇒ 用我们自己的强调色字面量
-// （= 胶囊底色在用的 rgba(45,102,247,…) 那个蓝，写法保持一致）。
-// ACCENT 本身保留：它当**字色**用时（nav/chip 的 active 态）深浅模式都正常。
+/* 主按钮背景不可用 ACCENT（深色外壳会翻转成 #f9fafb 导致白字白底），固定品牌蓝字面量。 */
 .m9-btn-primary { background: #2d66f7; border-color: transparent; color: #fff; font-weight: 500; }
 .m9-btn-primary:hover { background: #2d66f7; opacity: 0.88; }
 .m9-btn-primary:disabled:hover { background: #2d66f7; opacity: 0.55; }

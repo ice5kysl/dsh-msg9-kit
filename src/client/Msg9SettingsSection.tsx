@@ -833,7 +833,17 @@ function RemoveConfirm({
   store: Msg9Store
   onClose: () => void
 }): JSX.Element {
-  const busy = false
+  const [busy, setBusy] = useState(false)
+  const confirm = async (): Promise<void> => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await store.removeWorkspace(row.key)
+      onClose()
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <div style={styles.confirmBox}>
       <div style={styles.rowMeta}>
@@ -859,11 +869,11 @@ function RemoveConfirm({
           className="m9-btn m9-btn-primary"
           style={styles.smallBtn}
           disabled={busy}
-          onClick={() => void store.removeWorkspace(row.key).then(onClose)}
+          onClick={() => void confirm()}
         >
-          {L('确认移除', 'Remove')}
+          {busy ? L('移除中…', 'Removing…') : L('确认移除', 'Remove')}
         </button>
-        <button type="button" className="m9-btn" style={styles.smallBtn} onClick={onClose}>
+        <button type="button" className="m9-btn" style={styles.smallBtn} disabled={busy} onClick={onClose}>
           {L('取消', 'Cancel')}
         </button>
       </div>
@@ -959,7 +969,7 @@ const styles: Record<string, CSSProperties> = {
     height: 18,
     padding: '0 6px',
     borderRadius: 9,
-    background: ACCENT,
+    background: '#2d66f7',
     color: '#fff',
     fontSize: 11,
     fontWeight: 600,
